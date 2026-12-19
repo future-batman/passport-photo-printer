@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Passport Photo Printer</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#14315c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Passport Photo">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:15px system-ui,sans-serif;background:#eef1f5;color:#17202b}
+header{padding:14px 20px;background:#14315c;color:#fff;font-size:19px;font-weight:600}
+main{display:flex;flex-wrap:wrap;gap:16px;padding:16px;align-items:flex-start}
+section{background:#fff;border-radius:10px;padding:16px;box-shadow:0 1px 3px #0002}
+#controls{width:360px;max-width:100%}
+#preview{flex:1;min-width:280px;text-align:center}
+h3{margin:16px 0 8px;font-size:14px}h3:first-child{margin-top:0}
+select,input[type=number],button{font:inherit;padding:7px 10px;border:1px solid #bcc5d1;border-radius:6px;background:#fff}
+select,input[type=file],input[type=range]{width:100%}
+button{cursor:pointer}button.on{border-color:#14315c;box-shadow:0 0 0 2px #14315c}
+button.main{background:#14315c;color:#fff;width:100%;margin-top:8px}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#crop{max-width:100%;border:1px solid #bcc5d1;touch-action:none;cursor:move;display:block;margin:auto}
+#sheet{max-width:100%;max-height:85vh;box-shadow:0 1px 8px #0004}
+small{color:#556;display:block;margin-top:6px}
+.sw{display:inline-block;width:14px;height:14px;border:1px solid #999;vertical-align:-2px;margin-right:6px}
+#printImg{display:none}
+@media print{body{background:#fff}header,main{display:none}#printImg{display:block}}
+</style><style id="pageRule"></style></head><body>
+<header>Passport Photo Printer</header>
+<main>
+<section id="controls">
+<h3>1. Choose photo</h3>
+<input type="file" id="file" accept="image/*">
+<small id="status">Use a front-facing photo with even light and a plain wall behind.</small>
+<h3>2. Photo size</h3>
+<select id="size">
+<option value="35x45">Passport: 35 × 45 mm (3.5 × 4.5 cm)</option>
+<option value="51x51">OCI / Visa: 51 × 51 mm (2 × 2 in)</option>
+<option value="25x35">PAN card: 25 × 35 mm</option>
+<option value="20x25">Stamp size: 20 × 25 mm</option>
+</select>
+<h3>3. Background</h3>
+<div class="row">
+<button class="on" data-bg="#ffffff"><span class="sw" style="background:#fff"></span>White</button>
+<button data-bg="#4a90d9"><span class="sw" style="background:#4a90d9"></span>Blue</button>
+</div>
+<h3>4. Adjust</h3>
+<canvas id="crop" width="280" height="360"></canvas>
+<small>Drag to position. Keep the head inside the oval.</small>
+<label>Zoom<input type="range" id="zoom" min="0.5" max="4" step="0.01" value="1"></label>
+<div class="row">
+<button class="on" data-tool="move">Move</button>
+<button data-tool="erase">Erase background</button>
+<button data-tool="restore">Restore</button>
+</div>
+<label>Brush size<input type="range" id="brush" min="4" max="50" value="16"></label>
+<h3>5. Sheet</h3>
+<select id="paper">
+<option value="210x297">A4 (210 × 297 mm)</option>
+<option value="148x210">A5 (148 × 210 mm)</option>
+<option value="102x152">4 × 6 inch photo paper</option>
+<option value="216x279">Letter</option>
+</select>
+<div class="row" style="margin-top:8px">
+<label>Copies <input type="number" id="copies" min="1" value="8" style="width:80px"></label>
+<button id="fill">Fill page</button>
+<label><input type="checkbox" id="lines" checked> Cut lines</label>
+</div>
+<button class="main" id="print" disabled>Print</button>
+<button class="main" id="save" disabled>Save sheet as JPG</button>
+<small>In the print window choose the same paper size, Scale 100% (not "Fit to page") and Margins: None.</small>
+</section>
+<section id="preview"><canvas id="sheet"></canvas><small id="info"></small></section>
+</main>
+<img id="printImg" alt="">
+<script>
+const $=id=>document.getElementById(id), crop=$('crop'), cx=crop.getContext('2d'), sheet=$('sheet');
+const DPI=300, px=mm=>Math.round(mm/25.4*DPI);
+let src=null, cut=null, bg='#ffffff', tool='move', ox=0, oy=0, drag=null, segmenter=null, job=0;
+const dims=id=>$(id).value.split('x').map(Number);
+const canvas=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
+
+$('file').onchange=async e=>{
+  const f=e.target.files[0]; if(!f)return;
+  const mine=++job, img=new Image(), url=URL.createObjectURL(f);
+  img.src=url;
+  try{await img.decode()}catch{$('status').textContent='Could not open that image. Try a JPG or PNG.';return}
+  const k=Math.min(1,1600/Math.max(img.width,img.height));
+  const s=canvas(Math.round(img.width*k),Math.round(img.height*k));
+  s.getContext('2d').drawImage(img,0,0,s.width,s.height); URL.revokeObjectURL(url);
+  src=s; cut=canvas(s.width,s.height); cut.getContext('2d').drawImage(s,0,0);
+  reset(); $('print').disabled=$('save').disabled=true;
+  $('status').textContent='Removing background…';
+  let result, note;
+  try{result=await aiCut(s);note='Background removed. Use Erase / Restore to fix edges.'}
+  catch(err){result=colourCut(s);note='AI removal unavailable (needs internet). Used simple removal: check edges and fix with Erase / Restore.'}
+  if(mine!==job)return;
+  cut=result; $('status').textContent=note; $('print').disabled=$('save').disabled=false; render();
+};
+
+async function aiCut(s){
+  if(!segmenter){
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const v=await import(base+'/vision_bundle.mjs');
+    const files=await v.FilesetResolver.forVisionTasks(base+'/wasm');
+    segmenter=await v.ImageSegmenter.createFromOptions(files,{
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite'},
+      runningMode:'IMAGE',outputConfidenceMasks:true,outputCategoryMask:false});
+  }
+  const r=segmenter.segment(s), m=r.confidenceMasks[0], a=m.getAsFloat32Array(), w=m.width, h=m.height;
+  // make sure the mask marks the person, not the background
+  const invert=a[Math.floor(h*.55)*w+Math.floor(w/2)]<(a[0]+a[w-1])/2;
+  const mc=canvas(w,h), d=new ImageData(w,h);
+  for(let i=0;i<a.length;i++){
+    const p=invert?1-a[i]:a[i];
+    d.data[i*4+3]=Math.max(0,Math.min(1,(p-.25)/.5))*255;
+  }
+  mc.getContext('2d').putImageData(d,0,0); r.close();
+  const out=canvas(s.width,s.height), o=out.getContext('2d');
+  o.drawImage(s,0,0); o.globalCompositeOperation='destination-in'; o.drawImage(mc,0,0,s.width,s.height);
+  return out;
+}
+
+// fallback: flood fill inward from the top and side edges
+function colourCut(s){
+  const w=s.width,h=s.height,out=canvas(w,h),o=out.getContext('2d');
+  o.drawImage(s,0,0);
+  const im=o.getImageData(0,0,w,h),d=im.data,seen=new Uint8Array(w*h),stack=[];
+  const ref=[[2,2],[w-3,2],[w>>1,2],[2,h>>1],[w-3,h>>1]].map(([x,y])=>{const i=(y*w+x)*4;return[d[i],d[i+1],d[i+2]]});
+  const like=i=>ref.some(c=>Math.hypot(d[i*4]-c[0],d[i*4+1]-c[1],d[i*4+2]-c[2])<38);
+  const push=i=>{if(!seen[i]){seen[i]=1;if(like(i))stack.push(i)}};
+  for(let x=0;x<w;x++)push(x);
+  for(let y=0;y<h;y++){push(y*w);push(y*w+w-1)}
+  while(stack.length){
+    const i=stack.pop(),x=i%w;d[i*4+3]=0;
+    if(x>0)push(i-1); if(x<w-1)push(i+1); if(i>=w)push(i-w); if(i<w*(h-1))push(i+w);
+  }
+  o.putImageData(im,0,0);return out;
+}
+
+function reset(){ox=oy=0;$('zoom').value=1;render()}
+// scale from source pixels to a target of width W and height H
+const scaleFor=(W,H)=>Math.max(W/src.width,H/src.height)*+$('zoom').value;
+// ox, oy are offsets as a fraction of the frame, so any output size matches
+function drawPhoto(g,W,H){
+  g.fillStyle=bg; g.fillRect(0,0,W,H);
+  if(!src)return;
+  const s=scaleFor(W,H),w=src.width*s,h=src.height*s;
+  g.imageSmoothingQuality='high';
+  g.drawImage(cut,(W-w)/2+ox*W,(H-h)/2+oy*H,w,h);
+}
+
+function layout(){
+  const [pw,ph]=dims('paper'),[w,h]=dims('size'),m=5,gap=2;
+  const cols=Math.floor((pw-2*m+gap)/(w+gap)),rows=Math.floor((ph-2*m+gap)/(h+gap));
+  return{pw,ph,w,h,m,gap,cols,rows,max:cols*rows};
+}
+
+function render(){
+  const [w,h]=dims('size');
+  crop.width=280; crop.height=Math.round(280*h/w);
+  drawPhoto(cx,crop.width,crop.height);
+  cx.setLineDash([6,5]); cx.strokeStyle='#e0561b'; cx.beginPath();
+  cx.ellipse(crop.width/2,crop.height*.46,crop.width*.28,crop.height*.34,0,0,7); cx.stroke();
+
+  const L=layout();
+  sheet.width=px(L.pw); sheet.height=px(L.ph);
+  const g=sheet.getContext('2d');
+  g.fillStyle='#fff'; g.fillRect(0,0,sheet.width,sheet.height);
+  const n=Math.max(1,Math.min(L.max,Math.floor(+$('copies').value)||1));
+  const photo=canvas(px(w),px(h)); drawPhoto(photo.getContext('2d'),photo.width,photo.height);
+  const left=(L.pw-(L.cols*w+(L.cols-1)*L.gap))/2;
+  for(let i=0;i<n;i++){
+    const x=px(left+(i%L.cols)*(w+L.gap)),y=px(L.m+Math.floor(i/L.cols)*(h+L.gap));
+    g.drawImage(photo,x,y);
+    if($('lines').checked){g.strokeStyle='#999';g.lineWidth=2;g.strokeRect(x,y,photo.width,photo.height)}
+  }
+  $('info').textContent=`${n} of ${L.max} photos on this page`;
+}
+
+const point=e=>{const r=crop.getBoundingClientRect();return[(e.clientX-r.left)*crop.width/r.width,(e.clientY-r.top)*crop.height/r.height]};
+function paint(x,y){
+  const W=crop.width,H=crop.height,s=scaleFor(W,H);
+  const sx=(x-(W-src.width*s)/2-ox*W)/s, sy=(y-(H-src.height*s)/2-oy*H)/s, r=+$('brush').value/s;
+  const g=cut.getContext('2d'); g.save(); g.beginPath(); g.arc(sx,sy,r,0,7);
+  if(tool==='erase'){g.globalCompositeOperation='destination-out';g.fill()}
+  else{g.clip();g.clearRect(0,0,src.width,src.height);g.drawImage(src,0,0)}
+  g.restore();
+}
+crop.onpointerdown=e=>{if(!src)return;crop.setPointerCapture(e.pointerId);drag=point(e);if(tool!=='move'){paint(...drag);render()}};
+crop.onpointermove=e=>{
+  if(!drag)return; const p=point(e);
+  if(tool==='move'){ox+=(p[0]-drag[0])/crop.width;oy+=(p[1]-drag[1])/crop.height}else paint(...p);
+  drag=p; render();
+};
+crop.onpointerup=crop.onpointercancel=()=>drag=null;
+
+function pick(attr,set){
+  document.querySelectorAll(`[data-${attr}]`).forEach(b=>b.onclick=()=>{
+    document.querySelectorAll(`[data-${attr}]`).forEach(x=>x.classList.toggle('on',x===b));
+    set(b.dataset[attr]); render();
+  });
+}
+pick('bg',v=>bg=v); pick('tool',v=>{tool=v;crop.style.cursor=v==='move'?'move':'crosshair'});
+$('zoom').oninput=$('lines').onchange=$('copies').oninput=render;
+$('size').onchange=$('paper').onchange=()=>{$('copies').value=Math.min(+$('copies').value,layout().max);render()};
+$('fill').onclick=()=>{$('copies').value=layout().max;render()};
+
+function preparePrint(){
+  const [w,h]=dims('paper');
+  // full-page image at true size; bottom 1 mm (always blank) is clipped to avoid a second page
+  $('pageRule').textContent=`@page{size:${w}mm ${h}mm;margin:0}@media print{html,body{margin:0}#printImg{width:${w}mm;height:${h-1}mm;object-fit:cover;object-position:top}}`;
+  $('printImg').src=sheet.toDataURL('image/jpeg',.95);
+}
+$('print').onclick=async()=>{preparePrint();await $('printImg').decode();window.print()};
+$('save').onclick=()=>{const a=document.createElement('a');a.href=sheet.toDataURL('image/jpeg',.95);a.download='passport-sheet.jpg';a.click()};
+render();
+if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+</script></body></html>
