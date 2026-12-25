@@ -27,6 +27,8 @@ button:disabled{opacity:.5;cursor:default}
 #sheet{max-width:100%;max-height:85vh;box-shadow:0 1px 8px #0004}
 small{color:#556;display:block;margin-top:6px}
 .sw{display:inline-block;width:14px;height:14px;border:1px solid #999;vertical-align:-2px;margin-right:6px}
+#bgs button{padding:0;width:34px;height:34px;border-radius:50%;border:1px solid #8a94a3}#bgs button.on{box-shadow:0 0 0 2px #fff,0 0 0 4px #14315c}
+#bgs label{display:flex;align-items:center;gap:6px;font-size:13px}#bgs input[type=color]{width:34px;height:34px;padding:0;border:1px solid #8a94a3;border-radius:50%}
 #printImg{display:none}
 .tip{background:#f1f6ff;border-left:3px solid #14315c;padding:8px 10px;font-size:13px;margin-top:10px;border-radius:4px}.tip b{display:block;margin-bottom:3px}.tip ol{margin:0;padding-left:18px}
 @media print{body{background:#fff}header,main{display:none}#printImg{display:block}}
@@ -45,10 +47,8 @@ small{color:#556;display:block;margin-top:6px}
 <option value="20x25">Stamp size: 20 × 25 mm</option>
 </select>
 <h3>3. Background</h3>
-<div class="row">
-<button class="on" data-bg="#ffffff"><span class="sw" style="background:#fff"></span>White</button>
-<button data-bg="#4a90d9"><span class="sw" style="background:#4a90d9"></span>Blue</button>
-</div>
+<div class="row" id="bgs"></div>
+<small id="bgName">White</small>
 <h3>4. Adjust</h3>
 <canvas id="crop" width="280" height="360"></canvas>
 <small>Drag to position. Keep the head inside the oval.</small>
@@ -216,7 +216,11 @@ function pick(attr,set){
     set(b.dataset[attr]); render();
   });
 }
-pick('bg',v=>bg=v); pick('tool',v=>{tool=v;crop.style.cursor=v==='move'?'move':'crosshair'});
+const BGS=[['White','#ffffff'],['Blue','#4a90d9'],['Off-white','#f5f1e8'],['Light grey','#d9dde3'],['Grey','#9aa3af'],['Dark grey','#4b525c'],['Sky blue','#bfe3f7'],['Royal blue','#1f4fd8'],['Navy','#14315c'],['Teal','#1b9aa0'],['Green','#2e9e5b'],['Light green','#bfe8c9'],['Yellow','#f6d84c'],['Orange','#f28a30'],['Red','#d83a3a'],['Maroon','#7a1f2b'],['Pink','#f4b6cf'],['Purple','#7a4bc2']];
+$('bgs').innerHTML=BGS.map(([n,c],i)=>`<button${i?'':' class="on"'} data-bg="${c}" data-n="${n}" title="${n}" aria-label="${n}" style="background:${c}"></button>`).join('');
+$('bgs').insertAdjacentHTML('beforeend','<label title="Custom colour"><input type="color" id="customBg" value="#ffffff"> Custom</label>');
+$('customBg').oninput=e=>{bg=e.target.value;$('bgName').textContent='Custom';document.querySelectorAll('[data-bg]').forEach(x=>x.classList.remove('on'));render()};
+pick('bg',v=>{bg=v;const b=document.querySelector('#bgs .on');$('bgName').textContent=b?b.dataset.n:'Custom'}); pick('tool',v=>{tool=v;crop.style.cursor=v==='move'?'move':'crosshair'});
 $('zoom').oninput=$('lines').onchange=$('copies').oninput=render;
 $('size').onchange=$('paper').onchange=()=>{$('copies').value=Math.min(+$('copies').value,layout().max);render()};
 $('fill').onclick=()=>{$('copies').value=layout().max;render()};
