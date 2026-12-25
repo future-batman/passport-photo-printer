@@ -28,6 +28,7 @@ button:disabled{opacity:.5;cursor:default}
 small{color:#556;display:block;margin-top:6px}
 .sw{display:inline-block;width:14px;height:14px;border:1px solid #999;vertical-align:-2px;margin-right:6px}
 #printImg{display:none}
+.tip{background:#f1f6ff;border-left:3px solid #14315c;padding:8px 10px;font-size:13px;margin-top:10px;border-radius:4px}.tip b{display:block;margin-bottom:3px}.tip ol{margin:0;padding-left:18px}
 @media print{body{background:#fff}header,main{display:none}#printImg{display:block}}
 </style><style id="pageRule"></style></head><body>
 <header>Passport Photo Printer</header>
@@ -62,7 +63,9 @@ small{color:#556;display:block;margin-top:6px}
 <select id="paper">
 <option value="210x297">A4 (210 × 297 mm)</option>
 <option value="148x210">A5 (148 × 210 mm)</option>
-<option value="102x152">4 × 6 inch photo paper</option>
+<option value="102x152">4 × 6 inch glossy photo paper</option>
+<option value="127x178">5 × 7 inch glossy photo paper</option>
+<option value="130x180">13 × 18 cm glossy photo paper</option>
 <option value="216x279">Letter</option>
 </select>
 <div class="row" style="margin-top:8px">
@@ -70,9 +73,17 @@ small{color:#556;display:block;margin-top:6px}
 <button id="fill">Fill page</button>
 <label><input type="checkbox" id="lines" checked> Cut lines</label>
 </div>
-<button class="main" id="print" disabled>Print</button>
-<button class="main" id="save" disabled>Save sheet as JPG</button>
-<small>In the print window choose the same paper size, Scale 100% (not "Fit to page") and Margins: None.</small>
+<h3>6. Print or share</h3>
+<label>File type<select id="fmt"><option value="pdf">PDF: exact size (best for Epson)</option><option value="jpg">JPG image</option></select></label>
+<button class="main" id="share" disabled>Share to Epson printer</button>
+<button class="main" id="save" disabled>Save file</button>
+<button class="main" id="print" disabled>Print from this device</button>
+<small id="msg"></small>
+<div class="tip"><b>Printing on Epson glossy photo paper</b>
+<ol><li>Tap <b style="display:inline">Share to Epson printer</b> and pick <i>Epson iPrint</i> or <i>Epson Smart Panel</i>. Use <i>Save file</i> if it is not listed.</li>
+<li>In the app choose the same paper size, paper type <i>Premium Glossy Photo Paper</i>, quality <i>Photo/High</i>.</li>
+<li>Set size to 100% / "Actual size", not "Fit to page". Keep Borderless off; the sheet already has a 5 mm margin.</li>
+<li>Load the glossy side up. Let the print dry for a few minutes before cutting.</li></ol></div>
 </section>
 <section id="preview"><canvas id="sheet"></canvas><small id="info"></small></section>
 </main>
@@ -93,13 +104,13 @@ $('file').onchange=async e=>{
   const s=canvas(Math.round(img.width*k),Math.round(img.height*k));
   s.getContext('2d').drawImage(img,0,0,s.width,s.height); URL.revokeObjectURL(url);
   src=s; cut=canvas(s.width,s.height); cut.getContext('2d').drawImage(s,0,0);
-  reset(); $('print').disabled=$('save').disabled=true;
+  reset(); $('print').disabled=$('save').disabled=$('share').disabled=true;
   $('status').textContent='Removing background…';
   let result, note;
   try{result=await aiCut(s);note='Background removed. Use Erase / Restore to fix edges.'}
   catch(err){result=colourCut(s);note='AI removal unavailable (needs internet). Used simple removal: check edges and fix with Erase / Restore.'}
   if(mine!==job)return;
-  cut=result; $('status').textContent=note; $('print').disabled=$('save').disabled=false; render();
+  cut=result; $('status').textContent=note; $('print').disabled=$('save').disabled=$('share').disabled=false; render();
 };
 
 async function aiCut(s){
@@ -217,7 +228,48 @@ function preparePrint(){
   $('printImg').src=sheet.toDataURL('image/jpeg',.95);
 }
 $('print').onclick=async()=>{preparePrint();await $('printImg').decode();window.print()};
-$('save').onclick=()=>{const a=document.createElement('a');a.href=sheet.toDataURL('image/jpeg',.95);a.download='passport-sheet.jpg';a.click()};
+
+// JPEG with 300 dpi stored in the file, so printers keep the true size
+async function jpegBytes(){
+  const blob=await new Promise(r=>sheet.toBlob(r,'image/jpeg',.97));
+  const b=new Uint8Array(await blob.arrayBuffer());
+  if(b[2]===0xFF&&b[3]===0xE0&&b[6]===0x4A){b[13]=1;b[14]=b[16]=DPI>>8;b[15]=b[17]=DPI&255}
+  return b;
+}
+// minimal one-page PDF at the real paper size, with the sheet image filling it
+function makePdf(jpg,wpx,hpx,wmm,hmm){
+  const W=(wmm/25.4*72).toFixed(2),H=(hmm/25.4*72).toFixed(2),enc=new TextEncoder(),parts=[],offs=[];let len=0;
+  const add=d=>{const x=typeof d==='string'?enc.encode(d):d;parts.push(x);len+=x.length};
+  const obj=(n,t)=>{offs[n]=len;add(`${n} 0 obj\n${t}\nendobj\n`)};
+  add('%PDF-1.4\n');
+  obj(1,'<</Type/Catalog/Pages 2 0 R>>');
+  obj(2,'<</Type/Pages/Kids[3 0 R]/Count 1>>');
+  obj(3,`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${W} ${H}]/Resources<</XObject<</Im0 4 0 R>>>>/Contents 5 0 R>>`);
+  offs[4]=len;add(`4 0 obj\n<</Type/XObject/Subtype/Image/Width ${wpx}/Height ${hpx}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpg.length}>>\nstream\n`);add(jpg);add('\nendstream\nendobj\n');
+  const c=`q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+  obj(5,`<</Length ${c.length}>>\nstream\n${c}\nendstream`);
+  const x=len;add('xref\n0 6\n0000000000 65535 f \n');
+  for(let n=1;n<=5;n++)add(String(offs[n]).padStart(10,'0')+' 00000 n \n');
+  add(`trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`);
+  return new Blob(parts,{type:'application/pdf'});
+}
+async function makeFile(){
+  const jpg=await jpegBytes();
+  if($('fmt').value==='jpg')return new File([jpg],'passport-photo-sheet.jpg',{type:'image/jpeg'});
+  const [w,h]=dims('paper');
+  return new File([makePdf(jpg,sheet.width,sheet.height,w,h)],'passport-photo-sheet.pdf',{type:'application/pdf'});
+}
+function download(f){const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+const say=t=>$('msg').textContent=t;
+$('save').onclick=async()=>{download(await makeFile());say('Saved. Open it in Epson iPrint / Smart Panel, or print it from your computer at 100% scale.')};
+$('share').onclick=async()=>{
+  const f=await makeFile();
+  if(navigator.canShare&&navigator.canShare({files:[f]})){
+    try{await navigator.share({files:[f],title:'Passport photo sheet'});say('Choose Epson iPrint or Epson Smart Panel in the share list.');return}
+    catch(e){if(e.name==='AbortError')return}
+  }
+  download(f);say('Sharing is not supported in this browser, so the file was saved. Open it with Epson iPrint / Smart Panel (on a phone, Chrome or Safari shows the share list).');
+};
 render();
 if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 </script></body></html>
